@@ -4,3 +4,10 @@
 export_credentials.cfg
 *.keystore
 *.jks
+__pycache__/
+*.pyc
+*.apk
+*.aab
+*.idsig
+.env
+.env.*

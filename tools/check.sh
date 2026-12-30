@@ -1,17 +1,23 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-godot=${GODOT_BIN:-/Applications/Godot.app/Contents/MacOS/Godot}
-if [ ! -x "$godot" ]; then godot=${GODOT_BIN:-godot}; fi
-log=$(mktemp)
-trap 'rm "$log"' EXIT
+mkdir -p builds
+touch builds/.gdignore
+log=builds/check.log
+: > "$log"
 check() {
+    printf '\n> godot %s\n' "$*" >> "$log"
     # Godot 遇到部分脚本错误仍会返回 0，因此也检查运行日志。
-    if ! "$godot" --headless --path . "$@" >"$log" 2>&1 || grep -Eq '(SCRIPT ERROR|ERROR):' "$log"; then
-        cat "$log" >&2
+    if ! ./tools/godot.sh --headless "$@" >>"$log" 2>&1 || grep -Eq '(ERROR:|FATAL:|Assertion failed|Program crashed)' "$log"; then
+        tail -n 60 "$log" >&2
         exit 1
     fi
 }
-check --check-only --script res://scripts/main.gd
+check --import
+find scripts tools tests -type f -name '*.gd' >builds/scripts.txt
+while IFS= read -r file; do
+    check --check-only --script "res://$file"
+done <builds/scripts.txt
+check --script res://tests/smoke.gd
 check --quit-after 5
-printf '%s\n' '通过：入口脚本语法、主场景启动及前 5 帧运行。'
+printf '%s\n' '通过：资源导入、脚本语法、场景与图标检查、主场景前 5 帧。'
