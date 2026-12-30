@@ -10,6 +10,7 @@ var _next: Dictionary
 var _playing := false
 var _started := 0
 var _checks := 0
+var _sample_frame := -1
 
 
 func setup(path: String, playback: bool, config: Dictionary) -> void:
@@ -106,13 +107,19 @@ func _play() -> void:
 		_read()
 
 
+func request_sample() -> int:
+	# 在绘制前锁定本帧编号。绘制完成时，其他监听器可能已经推进了 frame。
+	_sample_frame = frame
+	return frame
+
+
 func _after_draw() -> void:
 	# 固定步长回放可全速运行，但真人录制不能随 GPU 帧率加速。
 	if not _playing:
 		var ahead := int(frame * 1000.0 / 60.0) - (Time.get_ticks_msec() - _started)
 		if ahead > 0:
 			OS.delay_msec(ahead)
-		if frame % 60 != 0 and not capture and not finish:
+		if frame != _sample_frame and frame % 60 != 0 and not capture and not finish:
 			frame += 1
 			return
 	if _playing:

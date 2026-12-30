@@ -18,11 +18,13 @@ FAULTS = {
     'early_victory': ('victory_condition', 'game.phase', 'const LIMIT := 5', 'const LIMIT := 4'),
     'restart_score_retained': ('restart_reset', 'game.score', '\n\tscore = 0\n', '\n'),
     'movement_out_of_bounds': ('movement_boundary', 'game.player.lane', 'maxi(0, lane - 1)', 'lane - 1'),
+    'target_wrong_lane': ('wrong_lane_miss', 'visual.target_lanes', 'if target == i and phase != "won":',
+                          'if (target + 1) % 3 == i and phase != "won":'),
     'incorrect_hud_score': ('correct_hit', 'ui.score', '"HITS  %02d / 05" % score', '"HITS  00 / 05"'),
 }
 
 
-def run_case(root: Path, name: str, analyze: Callable, log: Path) -> dict:
+def run_case(root: Path, name: str, analyze: Callable, log: Path, render: bool = False) -> dict:
     spec = json.loads((root / 'tests/golden/arena' / (name + '.json')).read_text())
     if spec.get('version') != 1 or not spec.get('steps') or not spec.get('requirement'):
         raise ValueError(f'{name}: 基准格式错误')
@@ -31,17 +33,23 @@ def run_case(root: Path, name: str, analyze: Callable, log: Path) -> dict:
         if not step.get('expect') or step.keys() - {'keys', 'wait', 'expect'}:
             raise ValueError(f'{name}: 每步都必须有明确的预期')
         pt.integer(step.get('wait', 0), 'wait', 0, 1800)
+    args = [root / 'tools/godot.sh', '--fixed-fps', '60', '--script', 'res://tests/golden.gd', '--', name]
+    if render:
+        args.append(log.with_suffix('.png'))
+    else:
+        args.insert(1, '--headless')
     with log.open('w') as output:
-        proc = subprocess.run([root / 'tools/godot.sh', '--headless', '--fixed-fps', '60',
-                               '--script', 'res://tests/golden.gd', '--', name],
-                              stdout=output, stderr=subprocess.STDOUT, timeout=10)
+        proc = subprocess.run(args, stdout=output, stderr=subprocess.STDOUT, timeout=10)
     analyze(log)
     rows = [json.loads(line[11:]) for line in log.read_text().splitlines() if line.startswith('CHECKPOINT ')]
     if proc.returncode or len(rows) != len(spec['steps']):
         raise RuntimeError(f'{name}: 基准执行不完整，见 {log}')
     failures = []
     for number, (row, step) in enumerate(zip(rows, spec['steps']), 1):
-        for path, expected in step['expect'].items():
+        expectations = step['expect'].copy()
+        if render:
+            expectations['visual.target_lanes'] = [row['game']['target']]
+        for path, expected in expectations.items():
             value = row
             for key in path.split('.'):
                 if not isinstance(value, dict) or key not in value:
@@ -76,7 +84,7 @@ def mutation(analyze: Callable) -> str:
     with tempfile.TemporaryDirectory(prefix='lab-mutation-') as tmp:
         root = Path(tmp)
         for rel in ['project.godot', 'tools/godot.sh', 'tools/inputs.gd', 'tests/golden.gd',
-                    'tests/arena.gd', 'tests/arena.tscn']:
+                    'tests/arena.gd', 'tests/arena.tscn', 'tests/visual.gd']:
             (root / rel).parent.mkdir(exist_ok=True, parents=True)
             shutil.copy2(pt.ROOT / rel, root / rel)
         shutil.copytree(CASES, root / 'tests/golden/arena')
@@ -85,12 +93,19 @@ def mutation(analyze: Callable) -> str:
         for fault, (case, field, before, after) in FAULTS.items():
             if original.count(before) != 1:
                 raise RuntimeError(f'{fault}: 注入位置已变更，请审查样例')
+            render = field == 'visual.target_lanes'
             path.write_text(original)
-            if run_case(root, case, analyze, pt.REPORTS / 'mutation_control.log')['failures']:
+            control = pt.REPORTS / f'mutation_{fault}_control.log'
+            if run_case(root, case, analyze, control, render)['failures']:
                 raise RuntimeError(f'{case}: 隔离对照组已失败，不计入故障检出率')
             path.write_text(original.replace(before, after))
-            row = run_case(root, case, analyze, pt.REPORTS / f'mutation_{fault}.log')
-            row.update(fault=fault, detected=any(f['path'] == field for f in row['failures']))
+            row = run_case(root, case, analyze, pt.REPORTS / f'mutation_{fault}.log', render)
+            detected = any(f['path'] == field for f in row['failures'])
+            if render:
+                # 空白图或逻辑状态变化不算正确检出这次纯渲染错位。
+                detected = detected and all(f['path'] == field and f['actual'] == [(f['expected'][0] + 1) % 3]
+                                            for f in row['failures'])
+            row.update(fault=fault, detected=detected)
             rows.append(row)
     detected = sum(r['detected'] for r in rows)
     report = pt.REPORTS / 'mutation.json'

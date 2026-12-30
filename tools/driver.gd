@@ -93,7 +93,7 @@ func _action(req: Dictionary) -> Variant:
 		"state": return _state()
 		"tree": return root.get_tree_string_pretty()
 		"capture":
-			return await Capture.take(self, int(req.frames), int(req.interval), _state)
+			return await Capture.take(self, int(req.frames), int(req.interval), _state, tape)
 		"screenshot":
 			if tape:
 				tape.capture = true

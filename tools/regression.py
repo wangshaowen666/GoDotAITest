@@ -14,10 +14,25 @@ def require(ok: bool, message: str) -> None:
         raise RuntimeError(message)
 
 
+def check_capture(record: str, samples: list) -> None:
+    # 相邻采样的间隔无法暴露整组偏移，须按绝对帧号比对两个独立产物。
+    events = pt.REPLAYS / record / 'events.jsonl'
+    with events.open() as stream:
+        checkpoints = {row['frame']: row['state'] for row in map(json.loads, stream) if 'state' in row}
+    for sample in samples:
+        snapshot = sample['state']
+        frame = snapshot['frame']
+        expected = {key: snapshot[key] for key in ('scene', 'game')}
+        require(frame in checkpoints, f'采集帧 {frame} 缺少同帧录制检查点')
+        require(checkpoints[frame] == expected,
+                f'帧 {frame} 的录制与采集状态不同：{checkpoints[frame]} / {expected}')
+
+
 def regress(start: Callable, send: Callable, analyze: Callable, check: Optional[Callable]) -> dict:
     pt.REPORTS.mkdir(exist_ok=True)
     report = pt.REPORTS / 'regression.json'
     results = {'passed': [], 'ok': False}
+    targets = {}
 
     @contextmanager
     def session(**params) -> Iterator[str]:
@@ -37,9 +52,12 @@ def regress(start: Callable, send: Callable, analyze: Callable, check: Optional[
         require(ui['visible'] and ui['inside'] and ui['score'] == expected, f'HUD 错误：{snapshot}')
 
     def paused_shot(size: str) -> None:
-        check_hud(json.loads(send('state')))
+        snapshot = json.loads(send('state'))
+        check_hud(snapshot)
+        require(snapshot['game']['phase'] == 'paused', '截图前关卡未暂停')
         shot = pt.REPORTS / f'arena_{size}.png'
         shutil.copyfile(send('screenshot'), shot)
+        targets[str(shot)] = snapshot['game']['target']
 
     def key(name: str) -> dict:
         return dict(action='key', key=name)
@@ -77,14 +95,17 @@ def regress(start: Callable, send: Callable, analyze: Callable, check: Optional[
             paused_shot('1280x720')
             target = game['target']
             moves = [key('Right' if target > 1 else 'Left')] * abs(target - 1)
-            captured, snapshot = batch(key('P'), *moves, key('Space'),
-                                       dict(action='capture', frames=24, interval=2), state)[-2:]
+            before, captured, snapshot = batch(key('P'), *moves, key('Space'), state,
+                                               dict(action='capture', frames=24, interval=2), state)[-3:]
             results['capture'] = captured
-            samples = json.loads(Path(captured['manifest']).read_text())['samples']
+            manifest = Path(captured['manifest'])
+            samples = json.loads(manifest.read_text())['samples']
             frames = [item['state']['frame'] for item in samples]
-            require(len(frames) == 12 and frames == list(range(frames[0], frames[0] + 24, 2)), '采集帧号异常')
+            require(snapshot['frame'] == before['frame'] + 24 and
+                    frames == list(range(before['frame'], snapshot['frame'], 2)), '采集帧号异常')
             for item in samples:
                 check_hud(item['state'])
+                targets[str(manifest.parent / item['file'])] = item['state']['game']['target']
             hit = snapshot['game']
             require(hit['score'] == 1 and hit['player']['lane'] == target, f'移动或命中失败：{hit}')
             results['passed'].append('2. 连续输入、移动与命中')
@@ -107,6 +128,8 @@ def regress(start: Callable, send: Callable, analyze: Callable, check: Optional[
             require(new['phase'] == 'won', '未胜利')
             check_hud(json.loads(send('state')))
             send('screenshot')
+        check_capture(record, samples)
+        results['matched_frames'] = frames
         results['replay'] = pt.replay(record, analyze).splitlines()[-1]
         results['passed'].append('3. 开始、暂停恢复、伤害、失败、重开、胜利与回放')
         for size in ('960x600', '960x720', '1600x720'):
@@ -114,13 +137,15 @@ def regress(start: Callable, send: Callable, analyze: Callable, check: Optional[
                 other = batch(key('Enter'), key('P'), state)[-1]['game']
                 require(other['target'] == target, '相同种子首次目标不一致')
                 paused_shot(size)
+        (pt.REPORTS / 'targets.json').write_text(json.dumps(targets, indent=2))
         visual = pt.REPORTS / 'visual.log'
         with visual.open('w') as log:
             proc = subprocess.run([pt.ROOT / 'tools/godot.sh', '--headless', '--script', 'res://tests/visual.gd'],
                                   stdout=log, stderr=subprocess.STDOUT, timeout=10)
         analyze(visual)
         require(not proc.returncode, '视觉检查异常退出')
-        results['passed'].append('4. 四种分辨率、HUD 显示与连续帧采集')
+        results['target_checks'] = len(targets)
+        results['passed'].append('4. 四种分辨率、HUD 显示、目标道路与同帧状态一致性')
         pt.bot(100, 42, analyze, 'all')
         results['bot'] = json.loads((pt.REPORTS / 'bot.json').read_text())['summary']
         results['strategies'] = json.loads((pt.REPORTS / 'bot_summary.json').read_text())

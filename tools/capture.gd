@@ -1,7 +1,9 @@
 extends RefCounted
 
+const Tape := preload("res://tools/tape.gd")
 
-static func take(tree: SceneTree, frames: int, interval: int, state: Callable) -> Variant:
+
+static func take(tree: SceneTree, frames: int, interval: int, state: Callable, tape: Tape = null) -> Variant:
 	var id := "%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
 	var folder := ProjectSettings.globalize_path("res://builds/captures/" + id)
 	if DirAccess.make_dir_recursive_absolute(folder) != OK:
@@ -14,13 +16,17 @@ static func take(tree: SceneTree, frames: int, interval: int, state: Callable) -
 	var samples := []
 	for i: int in frames:
 		if i % interval == 0:
+			var sample_frame := tape.request_sample() if tape else -1
 			await RenderingServer.frame_post_draw
+			var snapshot: Dictionary = state.call().duplicate(true)
+			if tape:
+				snapshot.frame = sample_frame
 			var image := tree.root.get_texture().get_image()
 			var name := "frame_%03d.png" % i
 			if image.save_png(folder + "/" + name) != OK:
 				return "ERROR: 截图保存失败"
 			var index := samples.size()
-			samples.append({"offset": i, "file": name, "state": state.call().duplicate(true)})
+			samples.append({"offset": i, "file": name, "state": snapshot})
 			image.convert(Image.FORMAT_RGB8)
 			image.resize(width, height, Image.INTERPOLATE_BILINEAR)
 			var pos := Vector2i(index % columns, floori(float(index) / columns))

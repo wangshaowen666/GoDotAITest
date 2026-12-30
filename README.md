@@ -90,6 +90,8 @@ Godot 4.8 标准版 2D 母工程，主场景刻意留空。命令在仓库根目
 
 运行时 `./tools/lab.py capture --frames 60 --interval 5` 从第 0 帧开始每 5 帧取样一次，最多 24 张。`builds/captures/<ID>/` 保存原始 PNG、含帧号和状态的 `manifest.json` 与按时间从左到右、从上到下排列的 `sheet.png`。也可在 `sequence` 里紧跟操作插入 `{"action":"capture","frames":24,"interval":2}`，避免人工延迟。捕获有读回开销，不能同时当成性能基准。
 
+`manifest.json` 中 `offset` 是相对采集起点的偏移。录制时，`state.frame` 与 `events.jsonl` 共用从 0 开始的录制帧号，每个采样帧会增加同帧状态检查点，不重复保存 PNG。未录制时仍使用引擎处理帧号。回归会逐帧核对场景与玩法状态，并在四分辨率、扣血图和连续帧中检查三条道路，要求目标仅出现在逻辑所在道路。
+
 `lab_ui() -> Dictionary` 是可选的只读视图接口，返回真实控件属性而不是复制玩法状态。测试关卡检查分数文字、可见性、视口边界和实际画面；排版、遮挡与反馈节奏仍由 Codex 看图复核。
 
 ### 接入新玩法
