@@ -1,0 +1,6 @@
+.godot/
+.DS_Store
+/builds/
+export_credentials.cfg
+*.keystore
+*.jks
