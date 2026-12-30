@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -12,14 +13,17 @@ import subprocess
 import sys
 import time
 import uuid
+from typing import Union
 
-ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / 'builds'
+import playtest as pt
+
+ROOT = pt.ROOT
+OUT = pt.OUT
 STATE = OUT / '.session'
 LOG = OUT / 'game.log'
 SHOT = OUT / 'screenshot.png'
-ACTIONS = ('start', 'stop', 'restart', 'status', 'tree', 'click', 'key', 'touch',
-           'screenshot', 'logs', 'check', 'test')
+ACTIONS = ('start', 'stop', 'restart', 'status', 'tree', 'logs', 'check', 'test',
+           'sequence', 'replay', 'bot', 'regress', 'golden', 'mutation', 'verify') + pt.STEPS
 
 
 def analyze(path: Path) -> str:
@@ -56,13 +60,17 @@ def send(action: str, **params) -> str:
     rid = uuid.uuid4().hex
     response = folder / rid
     tmp = folder / 'next'
-    tmp.write_text(json.dumps(dict(action=action, id=rid, **params)))
+    tmp.write_text(json.dumps(dict(action=action, id=rid, **params), allow_nan=False))
     tmp.replace(folder / 'request')
-    deadline = time.monotonic() + 12
+    frames = sum(item.get('frames', 1) + 1 for item in params.get('steps', [params]))
+    deadline = time.monotonic() + 12 + frames / 24
     while not response.exists():
-        if time.monotonic() >= deadline or not running():
+        if time.monotonic() >= deadline or (not running() and action != 'stop'):
             raise RuntimeError(f'{action} 无响应\n{analyze(LOG)}')
-        time.sleep(0.05)
+        if not STATE.exists() and action == 'stop':
+            analyze(LOG)
+            return '已停止'
+        time.sleep(0.025)
     result = response.read_text()
     response.unlink()
     if result.startswith('ERROR:'):
@@ -78,16 +86,32 @@ def send(action: str, **params) -> str:
     return result
 
 
-def start(probe: bool) -> str:
+def start(probe: bool = False, arena: bool = False, seed: int | None = None,
+          record: bool = False, resolution: str | None = None) -> str:
+    if not all(isinstance(v, bool) for v in (probe, arena, record)) or (probe and arena):
+        raise ValueError('只能选择一个测试场景')
+    config = dict(mode='probe' if probe else 'arena' if arena else 'main', seed=pt.seed_value(seed))
     if running():
         raise RuntimeError('游戏已在运行，请使用 restart')
     token = uuid.uuid4().hex
     folder = OUT / ('.run-' + token)
     folder.mkdir(mode=0o700)
-    args = [ROOT / 'tools/godot.sh', '--script', 'res://tools/driver.gd', '--', token]
-    if probe:
-        args.append('probe')
+    args = [ROOT / 'tools/godot.sh']
+    if resolution:
+        args.extend(['--resolution', resolution])
+    if record:
+        args.extend(['--fixed-fps', '60'])
+        config['record'] = token
+        dest = pt.REPLAYS / token
+        dest.mkdir(parents=True)
+        (dest / 'config.json').write_text(json.dumps(config))
+    (folder / 'config.json').write_text(json.dumps(config))
+    args.extend(['--script', 'res://tools/driver.gd', '--', token])
+    # 保留录制进程的原始日志，即使崩溃或下次启动也不会丢失。
+    LOG.unlink(missing_ok=True)
     with LOG.open('w') as log:
+        if record:
+            os.link(LOG, dest / 'game.log')
         child = subprocess.Popen(args, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log,
                                  stderr=subprocess.STDOUT, start_new_session=True)
     STATE.write_text(f'{child.pid} {token}')
@@ -96,7 +120,7 @@ def start(probe: bool) -> str:
         analyze(LOG)
         if status == '已停止':
             raise RuntimeError('启动失败')
-        return status
+        return status + (f' | record={token}' if record else '')
     except Exception:
         if child.poll() is None:
             child.terminate()
@@ -108,11 +132,11 @@ def start(probe: bool) -> str:
 def test() -> str:
     if running():
         raise RuntimeError('请先停止正在调试的游戏，再运行图形回归')
-    start(True)
+    start(probe=True)
     try:
-        send('click', x=160, y=250)
-        send('key', key='Space')
-        send('touch', x=960, y=510)
+        send('click', x=160, y=250, frames=2)
+        send('key', key='Space', frames=2)
+        send('touch', x=960, y=510, frames=2)
         send('screenshot')
     finally:
         send('stop')
@@ -125,6 +149,14 @@ def test() -> str:
     return f'通过：真实窗口、鼠标、键盘、触控、截图、退出。\n{SHOT}'
 
 
+def check() -> str:
+    result = subprocess.run([ROOT / 'tools/check.sh'], cwd=ROOT, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=100)
+    if result.returncode:
+        raise RuntimeError(result.stdout[-5000:])
+    return result.stdout
+
+
 def run(action: str, **params) -> str:
     OUT.mkdir(exist_ok=True)
     (OUT / '.gdignore').touch()
@@ -135,28 +167,47 @@ def run(action: str, **params) -> str:
         if action == 'test':
             return test()
         if action == 'check':
-            result = subprocess.run([ROOT / 'tools/check.sh'], cwd=ROOT, text=True,
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=100)
-            if result.returncode:
-                raise RuntimeError(result.stdout[-5000:])
-            return result.stdout
+            return check()
         if action == 'logs':
             return analyze(LOG)
         if action in ('start', 'restart'):
-            if not isinstance(params.get('probe', False), bool):
-                raise ValueError('probe 需要布尔值')
+            flags = [params.get(k, False) for k in ('probe', 'arena', 'record')]
+            if not all(isinstance(v, bool) for v in flags) or (flags[0] and flags[1]):
+                raise ValueError('probe、arena、record 必须为布尔值且场景互斥')
+            seed = pt.seed_value(params.get('seed'))
             if action == 'restart':
                 send('stop')
-            return start(params.get('probe', False))
-        if action in ('click', 'touch'):
-            if not all(type(params.get(k)) is int for k in ('x', 'y')):
-                raise ValueError('需要整数坐标 x, y')
-            return send(action, x=params['x'], y=params['y'])
-        if action == 'key':
-            if not isinstance(params.get('key'), str):
-                raise ValueError('需要按键名称 key')
-            return send(action, key=params['key'])
+            return start(flags[0], flags[1], seed, flags[2])
+        if action in ('bot', 'replay', 'regress', 'golden', 'mutation', 'verify'):
+            if running():
+                raise RuntimeError('请先停止当前调试会话')
+            if action in ('golden', 'mutation'):
+                import golden
+                if action == 'golden':
+                    return golden.run(analyze, params.get('case', ''))
+                return golden.mutation(analyze)
+            if action == 'verify':
+                from verify import verify
+                return verify(params.get('level', 'quick'), start, send, analyze, check)
+            if action == 'replay':
+                return pt.replay(params.get('record'), analyze)
+            if action == 'bot':
+                return pt.bot(params.get('runs', 20), params.get('seed', 1), analyze, params.get('strategy', 'perfect'))
+            from regression import regress
+            result = regress(start, send, analyze, check)
+            return json.dumps(result, indent=2, ensure_ascii=False) + '\n' + str(pt.REPORTS / 'regression.json')
+        if action == 'sequence':
+            return send('sequence', steps=pt.sequence(params.get('steps')))
+        if action in pt.STEPS:
+            return send(**pt.step(action, **params))
         return send(action)
+
+
+def scalar(text: str) -> Union[str, float, bool, None]:
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
 
 
 if __name__ == '__main__':
@@ -165,12 +216,45 @@ if __name__ == '__main__':
     for name in ACTIONS:
         cmd = commands.add_parser(name)
         if name in ('start', 'restart'):
-            cmd.add_argument('--probe', action='store_true')
-        if name in ('click', 'touch'):
+            scenes = cmd.add_mutually_exclusive_group()
+            scenes.add_argument('--probe', action='store_true')
+            scenes.add_argument('--arena', action='store_true')
+            cmd.add_argument('--seed', type=int)
+            cmd.add_argument('--record', action='store_true')
+        if name in pt.POINTERS:
             cmd.add_argument('x', type=int)
             cmd.add_argument('y', type=int)
-        if name == 'key':
+        if name in ('drag', 'swipe'):
+            cmd.add_argument('x2', type=int)
+            cmd.add_argument('y2', type=int)
+        if name in pt.KEYS:
             cmd.add_argument('key')
+        if name == 'wait_until':
+            cmd.add_argument('path')
+            cmd.add_argument('value', type=scalar)
+        if name in ('hold', 'wait_frames'):
+            cmd.add_argument('frames', type=int)
+        if name in ('drag', 'swipe', 'click', 'touch', 'key', 'wait_until'):
+            cmd.add_argument('--frames', type=int, default=argparse.SUPPRESS)
+        if name == 'sequence':
+            cmd.add_argument('steps', type=json.loads)
+        if name == 'seed':
+            cmd.add_argument('seed', type=int)
+        if name == 'time_scale':
+            cmd.add_argument('scale', type=float)
+        if name == 'replay':
+            cmd.add_argument('record')
+        if name == 'golden':
+            cmd.add_argument('--case', default='')
+        if name == 'capture':
+            cmd.add_argument('--frames', type=int, default=60)
+            cmd.add_argument('--interval', type=int, default=5)
+        if name == 'verify':
+            cmd.add_argument('--level', choices=('quick', 'full', 'release'), default='quick')
+        if name == 'bot':
+            cmd.add_argument('--strategy', choices=pt.STRATEGIES + ('all',), default='perfect')
+            cmd.add_argument('--runs', type=int, default=20)
+            cmd.add_argument('--seed', type=int, default=1)
     try:
         print(run(**vars(parser.parse_args())))
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:

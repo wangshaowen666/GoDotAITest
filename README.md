@@ -11,7 +11,21 @@ Godot 4.8 标准版 2D 母工程，主场景刻意留空。命令在仓库根目
 ./tools/godot.sh --editor    # 可选：打开 Godot 编辑器
 ```
 
-`check.sh` 执行无界面导入、脚本语法检查、`tests/smoke.gd` 和主场景前 5 帧。新玩法应增加针对行为的断言和复现场景；用 `push_error` 和 `quit(1)` 表达失败。美术流程见 [生成与导入规范](assets/README.md)。
+`check.sh` 执行无界面导入、脚本语法检查、`tests/smoke.gd`、主场景前 5 帧和 3 局无界面 Bot。新玩法应增加针对行为的断言和复现场景；用 `push_error` 和 `quit(1)` 表达失败。美术流程见 [生成与导入规范](assets/README.md)。
+
+## 统一验收与项目交接
+
+在仓库根目录执行，先停止已有的 `lab.py` 游戏会话。`verify` 只编排已有检查，上一层失败就停止并记录后续跳过项。
+
+| 命令 | 范围 |
+| --- | --- |
+| `./tools/lab.py verify --level quick` | 无界面检查，同 `./tools/check.sh` |
+| `./tools/lab.py verify --level full` | 加固定行为基准、图形回归、回放、四种 Bot，需可用桌面 |
+| `./tools/lab.py verify --level release` | 再加隔离故障注入、Android Debug 构建、验签和排除检查。不会发布、部署或打 Git 标签 |
+
+入口报告为 `builds/reports/verification.md` 和同名 JSON。按本次时间、版本、执行项和跳过项判断，不把 `builds/` 的旧文件当作本轮结果。详细基准见 [验收用例与变异测试](tests/golden/README.md)。快速定位时用 `./tools/lab.py golden --case wrong_lane_miss`、`./tools/lab.py mutation`；脚本错误不能替代命中故障断言。
+
+启动正式项目时由 AI 根据已确认需求维护 [游戏设计](docs/GAME_DESIGN.md)、[验收标准](docs/ACCEPTANCE.md)、[当前进度](docs/PROGRESS.md) 和 [美术方向](docs/ART_DIRECTION.md)。模板不预设测试场景就是产品。
 
 ## 调试游戏
 
@@ -28,7 +42,68 @@ Godot 4.8 标准版 2D 母工程，主场景刻意留空。命令在仓库根目
 ./tools/lab.py stop
 ```
 
-坐标为左上角起算的逻辑像素。点击、按键、单指点按分别模拟按下与释放，仅注入本游戏，不操作其他窗口。每个仓库只管理一个由 `lab.py` 启动的实例，不关闭编辑器或 F5 游戏。截图和 `builds/game.log` 分别在下一次截图或启动时覆盖；必要时先留存。`builds/check.log` 记录无界面检查。日志匹配错误即返回失败；修复由当前 Codex 按 [AGENTS.md](AGENTS.md) 定位、改代码并复测，不在后台运行自动改写程序。
+坐标为左上角起算的逻辑像素。输入支持按下、持续、移动和释放，仅注入本游戏，不操作其他窗口。每个仓库只管理一个由 `lab.py` 启动的实例，不关闭编辑器或 F5 游戏。截图和 `builds/game.log` 分别在下一次截图或启动时覆盖；必要时先留存。`builds/check.log` 记录无界面检查。日志匹配错误即返回失败；修复由当前 Codex 按 [AGENTS.md](AGENTS.md) 定位、改代码并复测，不在后台运行自动改写程序。
+
+## 自主试玩与回归
+
+单跑五层回归用 `./tools/lab.py regress`（需要桌面，先停止已有会话）。这个命令会启动独立的测试关卡，不会改动游戏主场景。它验证的是母工程的工具和示例规则，**不代表新游戏通过了验收**。
+
+| 层次 | 自动检查 | 输出 |
+| --- | --- | --- |
+| 1 基础 | 导入、语法、场景、图标、启动和三局短测 | `builds/check.log` |
+| 2 操作和逻辑 | 持续按键、拖拽、触控、移动、命中 | `builds/reports/regression.json` |
+| 3 完整流程 | 开始、暂停冻结、恢复、扣血、失败、重开、胜利、回放比对 | `builds/replays/<ID>/` |
+| 4 视觉 | 1280×720、960×600、960×720、1600×720 的像素检查，核对分数 Label、扣血前后生命格与连续帧 | `builds/reports/arena_*.png` |
+| 5 稳定性 | 非法坐标、等待超时、残留按键、四种策略各 100 局、节点增量、耗时 | `builds/reports/bot_summary.json` |
+
+视觉检查只覆盖指定区域和控件状态，仍须查看截图核对排版、动效和遮挡。节点计数不是完整的内存检测。报告和截图会覆盖，录制则按 ID 分目录保留，均不入 Git。
+
+### 读状态、执行动作
+
+```sh
+./tools/lab.py start --arena --seed 42 --record
+./tools/lab.py state
+./tools/lab.py sequence '[{"action":"key","key":"Enter"},{"action":"key","key":"P"},{"action":"wait_until","path":"game.phase","value":"paused","frames":30},{"action":"state"}]'
+./tools/lab.py screenshot
+./tools/lab.py key P
+./tools/lab.py wait_until game.phase lost --frames 600
+./tools/lab.py stop
+# 将下方 ID 替换为 start 输出的 record= 后的 32 位字符串
+./tools/lab.py replay ID
+```
+
+`--arena` 是独立的三路防守测试场景：Enter 开始，左右键换道，空格射击，P 暂停/恢复，R 重开。命中 5 次胜利，漏掉 3 个目标失败。`--probe` 则只显示输入回执；两个选项都不传时才是正式主场景。
+
+| CLI 示例 | 行为 |
+| --- | --- |
+| `key_down Left` / `key_up Left` | 跨调用持续按住 / 松开；不重复按下同一键 |
+| `hold Space 30` | 按住 30 个处理帧再松开；鼠标或单指长按用 `click 50 60 --frames 30` 或 `touch 50 60 --frames 30` |
+| `drag 100 200 500 300 --frames 12` | 鼠标左键按下、插值移动、松开；`swipe` 使用单指触控 |
+| `wait_frames 30` | 等待处理帧，而不是毫秒或物理帧 |
+| `wait_until game.player.hp 2 --frames 120` | 按点分隔字段与 JSON 标量做相等判断；字段缺失立即失败，不满足则超时报错 |
+| `time_scale 4` | 修改引擎时间倍率（0.1–8），用 `time_scale 1` 恢复。加速可能改变物理行为 |
+| `seed 42` | 重新设置全局随机流，不重置已有场景。复现首选 `start --seed 42`，在加载场景前生效 |
+
+`sequence` 在引擎内顺序执行，最多 128 步，单次等待上限 1800 帧，总预算 2000 帧。坐标字段为 `x,y,x2,y2`，长按和等待使用 `frames`。只支持输入、等待、状态、截图、一次连续采集、倍率和种子；失败时报告步骤并释放本序列新按下的键，不回滚游戏状态。单条命令之间游戏仍在运行，精确计时请用序列。
+
+### 连续帧与视觉复核
+
+运行时 `./tools/lab.py capture --frames 60 --interval 5` 从第 0 帧开始每 5 帧取样一次，最多 24 张。`builds/captures/<ID>/` 保存原始 PNG、含帧号和状态的 `manifest.json` 与按时间从左到右、从上到下排列的 `sheet.png`。也可在 `sequence` 里紧跟操作插入 `{"action":"capture","frames":24,"interval":2}`，避免人工延迟。捕获有读回开销，不能同时当成性能基准。
+
+`lab_ui() -> Dictionary` 是可选的只读视图接口，返回真实控件属性而不是复制玩法状态。测试关卡检查分数文字、可见性、视口边界和实际画面；排版、遮挡与反馈节奏仍由 Codex 看图复核。
+
+### 接入新玩法
+
+1. 场景根节点可实现只读 `func lab_state() -> Dictionary`，返回可 JSON 序列化的真实玩法状态。示例见 [三路防守](tests/arena.gd)。`state` 把它放在 `game` 下；未接入时为空字典，仍能查询场景、帧、逻辑视口、像素尺寸、倍率、种子等。不要返回节点引用、密钥或系统时钟；坐标转为数值数组，浮点数按业务精度取整。独立 `RandomNumberGenerator` 需由游戏显式设种。
+2. [示例 Bot](tests/bot.gd) 读取状态选择按键，通过 [输入工具](tools/inputs.gd) 发给游戏，不修改分数或直接调用胜利逻辑。新游戏应另写对应策略，并在 [回归脚本](tools/regression.py) 加入该游戏的验收场景与断言。保持游戏不引用工具或测试脚本。
+3. `./tools/lab.py bot --strategy all --runs 100 --seed 42` 按策略各跑 100 局。游戏种子逐局递增，策略使用独立随机流。`perfect` 要求全胜；`random` 随机操作并等待；`human` 模拟反应延迟及误操作；`stress` 高频输入、暂停恢复和反复重开。后三者正常失败不报错。所有策略都检查规则不变量、卡死与释放后的节点增量。模拟策略未以真实玩家校准，不用其胜率推断乐趣。
+4. `builds/reports/bot_<策略>.json` 包含逐局结果，`bot_summary.json` 汇总本次运行，`bot.json` 兼容完美策略。`elapsed` 为局内模拟秒数，`wall_us` 为无界面耗时（微秒），P50/P95 按最近秩计算。异常优先用报告的 `reproduce` 命令重试，或 `./tools/lab.py bot --strategy random --runs 1 --seed 87` 复测指定局。
+
+### 按需录制和回放
+
+`start` 或 `restart` 加 `--record` 后使用固定 60 帧步长。游戏窗口收到的普通按键、鼠标左键及拖动、单指触控和滑动都会记录，包括对应工具输入；不录桌面其他应用。不要在录制时输入敏感内容。`stop` 正常封口后，用 `replay ID` 在独立进程重放。录制目录包含配置、游戏日志、逐事件帧号和时间（`events.jsonl`）、首尾与主动截图的 PNG、回放日志。每 60 帧和关键帧比对场景及 `game`，分歧返回非零并报告帧号与预期、实际值。崩溃时可查看已写入的事件和日志，缺少结束标记不能算回放成功。
+
+回放不还原磁盘存档、网络、窗口缩放、系统时钟或所有设备事件；应使用相同工程版本、窗口尺寸和初始数据，并避免同时操作。运行时间超过 90 秒的回放会超时；不会自动判定手感或乐趣。
 
 ## Codex 和 MCP
 
@@ -42,6 +117,8 @@ Godot 4.8 标准版 2D 母工程，主场景刻意留空。命令在仓库根目
 {"action":"screenshot"}
 {"action":"stop"}
 ```
+
+上述新动作也通过同一 MCP 工具调用。例如 `{"action":"start","arena":true,"seed":42,"record":true}`、`{"action":"sequence","steps":[{"action":"key","key":"Enter"},{"action":"state"}]}`，停止后调用 `{"action":"replay","record":"录制ID"}`。`bot` 接受 `strategy`、`runs`、`seed`，`golden` 接受 `case`，`verify` 接受 `level`，`capture` 接受 `frames`、`interval` 并返回拼图，`mutation`、`regress` 无参数。修改工具后应在新会话中重新加载 MCP。
 
 `screenshot` 和 `test` 返回 PNG 及文件路径。场景和脚本仍由 Codex 直接编辑文本，MCP 管理的是运行中的游戏，不是编辑器菜单。工具不可用时直接执行等价 CLI。可直接说：“运行主场景，操作按钮，检查截图和日志；发现错误就修复并复测。”
 

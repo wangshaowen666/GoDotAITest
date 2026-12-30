@@ -1,0 +1,8 @@
+{
+  "version": 1, "requirement": "LAB-003", "seed": 42,
+  "steps": [
+    {"keys": ["Enter", "Right", "P"], "expect": {"game.phase": "paused", "game.target": 2, "game.player.lane": 2}},
+    {"keys": ["Space", "Left"], "wait": 90, "expect": {"game.phase": "paused", "game.player.lane": 2, "game.score": 0, "game.player.hp": 3, "game.elapsed": 0}},
+    {"keys": ["P", "Space"], "expect": {"game.phase": "playing", "game.score": 1}}
+  ]
+}

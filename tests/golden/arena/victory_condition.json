@@ -1,0 +1,9 @@
+{
+  "version": 1, "requirement": "LAB-006", "seed": 42,
+  "steps": [
+    {"keys": ["Enter", "Right", "Space", "Left", "Space", "Right", "Space", "Left", "Space"], "expect": {"game.score": 4, "game.phase": "playing"}},
+    {"keys": ["Space"], "expect": {"game.phase": "won", "game.score": 5, "ui.score": "HITS  05 / 05"}},
+    {"keys": ["Space", "Right", "P", "Space"], "wait": 240, "expect": {"game.score": 5, "game.player.hp": 3, "game.player.lane": 1, "game.phase": "won"}},
+    {"keys": ["R"], "expect": {"game.phase": "playing", "game.score": 0}}
+  ]
+}

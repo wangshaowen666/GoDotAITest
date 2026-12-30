@@ -20,4 +20,9 @@ while IFS= read -r file; do
 done <builds/scripts.txt
 check --script res://tests/smoke.gd
 check --quit-after 5
-printf '%s\n' '通过：资源导入、脚本语法、场景与图标检查、主场景前 5 帧。'
+check --fixed-fps 60 --quit-after 900 --script res://tests/bot.gd -- 42 3
+if ! grep -q '^BOT END: 3 rounds, 0 failures' "$log"; then
+    tail -n 20 "$log" >&2
+    exit 1
+fi
+printf '%s\n' '通过：资源导入、脚本语法、场景与图标检查、主场景前 5 帧、测试关卡 3 局 Bot。'
