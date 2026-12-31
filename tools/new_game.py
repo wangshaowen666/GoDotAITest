@@ -12,7 +12,7 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_TAG = 'lab/v1.0.1'
+DEFAULT_TAG = 'lab/v1.1.0'
 
 
 def git(cwd: Path, *args: str) -> str:

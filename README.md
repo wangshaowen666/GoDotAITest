@@ -10,15 +10,15 @@ Godot 4.8 标准版 2D 母工程，主场景刻意留空。命令在仓库根目
 # 只预览，不创建文件，不联系 GitHub
 ./tools/new_game.sh Demo02-Blank --dry-run
 
-# 本地：默认 ~/GameDemos/Demo02-Blank，从 lab/v1.0.1 继承历史
+# 本地：默认 ~/GameDemos/Demo02-Blank，从 lab/v1.1.0 继承历史
 ./tools/new_game.sh Demo02-Blank
 
 # 完整流程：指定版本和中文显示名，创建私有仓库，首次推送，再打开 Codex
-./tools/new_game.sh Demo02-Blank --tag v1.0.1 --title '玩法实验二' --github wangshaowen666 --codex
+./tools/new_game.sh Demo02-Blank --tag v1.1.0 --title '玩法实验二' --github wangshaowen666 --codex
 ```
 
 - 项目标识用字母开头，允许英文、数字和分隔用短横线。`--root` 改父目录；`--package` 改 Android 包名。不同游戏请用不同标识和包名，避免覆盖存档或已安装应用。
-- 脚本只读取本地 `lab/v…` 标签的提交，不复制当前工作区、缓存或凭据。默认标签固定为 `lab/v1.0.1`。如需旧母版可传 `--tag v1.0.0`。其他版本先用 `git tag -l 'lab/v*'` 确认；缺少标签时可执行 `git fetch origin --tags`。不要在游戏仓库重新运行母版生成器。
+- 脚本只读取本地 `lab/v…` 标签的提交，不复制当前工作区、缓存或凭据。默认标签固定为 `lab/v1.1.0`，新工程按游戏身份分流验收。如需旧母版可传 `--tag v1.0.1` 或 `--tag v1.0.0`。其他版本先用 `git tag -l 'lab/v*'` 确认；缺少标签时可执行 `git fetch origin --tags`。不要在游戏仓库重新运行母版生成器。
 - 为新仓库写入 `tools/project.json` 的 `game` 身份（旧标签仅保留声明，验收仍按标签的工具能力执行，不会自动升级），配置项目显示名、独立 `user://`（`GameDemos/项目标识`）、Android 包名及 APK 文件名，初始化四份设计文档，保留标签中的工具、测试和 MCP 配置。通过 `./tools/check.sh` 后，只在新仓库创建初始化提交。目标重名会拒绝覆盖；导入或检查失败时不发布。
 - `upstream` 指向母工程，默认禁止推送。只创建本地工程时不设置 `origin`。`--github 用户名` **同时授权新建私有仓库和首次推送 main**（含母版历史），使用本机 Git 的 GitHub HTTPS 凭据，要求个人账号有建仓权限。不会接管同名远端。发布失败会保留已检查的本地工程，请先核对 `git remote -v` 和远端状态再继续，不要重复建仓。
 - `--codex` 调用 `codex app` 打开本地项目；若提示信任，请自行确认。默认不打开、不修改全局配置。新项目继承的是指定标签中的文件，不自动追踪母版后续改动。
