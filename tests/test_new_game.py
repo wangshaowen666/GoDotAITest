@@ -59,6 +59,7 @@ class NewGameTest(unittest.TestCase):
         git = new_game.git
         self.assertEqual(git(game, 'rev-parse', 'HEAD^'), git(ROOT, 'rev-parse', new_game.DEFAULT_TAG + '^{commit}'))
         self.assertEqual(git(game, 'status', '--porcelain'), '')
+        self.assertEqual(json.loads(git(game, 'show', 'HEAD:tools/project.json')), {'project_type': 'game'})
         self.assertEqual(git(game, 'diff', 'HEAD^', '--', 'scenes', 'scripts', 'tests', '.codex'), '')
         guide = git(game, 'show', 'HEAD:AGENTS.md')
         self.assertIn(new_game.DEFAULT_TAG, guide)
@@ -73,6 +74,7 @@ class NewGameTest(unittest.TestCase):
         self.assertEqual(git(game, 'rev-parse', 'HEAD^'), git(ROOT, 'rev-parse', 'lab/v1.0.0^{commit}'))
         self.assertEqual(git(game, 'branch', '--show-current'), 'main')
         self.assertEqual(git(game, 'status', '--porcelain'), '')
+        self.assertEqual(json.loads(git(game, 'show', 'HEAD:tools/project.json')), {'project_type': 'game'})
         self.assertEqual(git(game, 'remote'), 'upstream')
         self.assertEqual(git(game, 'remote', 'get-url', '--push', 'upstream'), 'DISABLED')
         config = (game / 'project.godot').read_text()

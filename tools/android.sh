@@ -7,8 +7,7 @@ if [ ! -x "$adb" ]; then adb=adb; fi
 apk="$PWD/builds/GameplayLab.apk"
 log=builds/android.log
 
-build() {
-    ./tools/check.sh
+export_apk() {
     export JAVA_HOME=${GODOT_JAVA_HOME:-/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home}
     signer="$sdk/build-tools/36.1.0/apksigner"
     if [ ! -x "$signer" ] || [ ! -x "$JAVA_HOME/bin/java" ]; then
@@ -40,7 +39,22 @@ build() {
 }
 
 case ${1:-} in
-    build) build ;;
+    build) ./tools/check.sh; export_apk ;;
+    _release)
+        # 只复用父进程正在执行的本轮验收，不能拿旧报告跳过独立构建的检查。
+        python3 - "$PPID" "${2:?缺少验收批次}" <<'PYTHON'
+import json, sys
+from pathlib import Path
+run = json.loads(Path('builds/reports/verification.json').read_text())
+stages = run['checks']
+if not (run['id'] == sys.argv[2] and run['pid'] == int(sys.argv[1]) and
+        run['level'] == 'release' and run['status'] == '运行中' and
+        stages[0]['key'] == 'base' and stages[-1]['key'] == 'apk' and
+        stages[-1]['status'] == '运行中' and all(s['status'] == '通过' for s in stages[:-1])):
+    sys.exit('无有效的本轮验收，请使用 ./tools/android.sh build')
+PYTHON
+        export_apk
+        ;;
     devices) "$adb" devices -l ;;
     deploy)
         serial=${2:?请先运行 ./tools/android.sh devices，再指定设备序列号}
@@ -48,7 +62,8 @@ case ${1:-} in
         [ "$(device get-state)" = device ] || exit 1
         package=$(sed -n 's|^package/unique_name="\([a-zA-Z0-9_.]*\)"$|\1|p' export_presets.cfg)
         [ -n "$package" ] || exit 1
-        build
+        ./tools/check.sh
+        export_apk
         device install -r "$apk"
         device shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$package"
         sleep 3

@@ -85,6 +85,8 @@ def progress_snapshot(name: str, title: str, tag: str) -> str:
 
 def personalize(folder: Path, args: argparse.Namespace) -> None:
     name, title = args.name, args.title
+    # 身份独立于验收适配器；旧母版创建的空白游戏也为将来升级保留声明。
+    (folder / 'tools/project.json').write_text('{"project_type": "game"}\n', encoding='utf-8')
     replace_once(folder / 'project.godot', 'config/name="GameplayLab"',
                  f'config/name="{title}"\nconfig/use_custom_user_dir=true\n'
                  f'config/custom_user_dir_name="GameDemos/{name}"')
@@ -129,6 +131,7 @@ def create_local(dest: Path, args: argparse.Namespace, upstream: str, commit: st
         git(folder, 'config', 'remote.pushDefault', 'origin')
         personalize(folder, args)
         git(folder, 'add', '-u')
+        git(folder, 'add', '--', 'tools/project.json')
         git(folder, 'diff', '--cached', '--check')
         subprocess.run(['./tools/check.sh'], cwd=folder, check=True)
         if git(folder, 'diff', '--name-only') or git(folder, 'ls-files', '--others', '--exclude-standard'):

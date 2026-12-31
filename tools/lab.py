@@ -149,8 +149,8 @@ def test() -> str:
     return f'通过：真实窗口、鼠标、键盘、触控、截图、退出。\n{SHOT}'
 
 
-def check() -> str:
-    result = subprocess.run([ROOT / 'tools/check.sh'], cwd=ROOT, text=True,
+def check(include_lab: bool = False) -> str:
+    result = subprocess.run([ROOT / 'tools/check.sh'] + (['--lab'] if include_lab else []), cwd=ROOT, text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=100)
     if result.returncode:
         raise RuntimeError(result.stdout[-5000:])
@@ -178,7 +178,11 @@ def run(action: str, **params) -> str:
             if action == 'restart':
                 send('stop')
             return start(flags[0], flags[1], seed, flags[2])
-        if action in ('bot', 'replay', 'regress', 'golden', 'mutation', 'verify'):
+        if action == 'verify':
+            from verify import verify
+            return verify(params.get('level', 'quick'), start, send, analyze, check,
+                          params.get('scope', 'auto'), running=running)
+        if action in ('bot', 'replay', 'regress', 'golden', 'mutation'):
             if running():
                 raise RuntimeError('请先停止当前调试会话')
             if action in ('golden', 'mutation'):
@@ -186,15 +190,12 @@ def run(action: str, **params) -> str:
                 if action == 'golden':
                     return golden.run(analyze, params.get('case', ''))
                 return golden.mutation(analyze)
-            if action == 'verify':
-                from verify import verify
-                return verify(params.get('level', 'quick'), start, send, analyze, check)
             if action == 'replay':
                 return pt.replay(params.get('record'), analyze)
             if action == 'bot':
                 return pt.bot(params.get('runs', 20), params.get('seed', 1), analyze, params.get('strategy', 'perfect'))
             from regression import regress
-            result = regress(start, send, analyze, check)
+            result = regress(start, send, analyze, lambda: check(True))
             return json.dumps(result, indent=2, ensure_ascii=False) + '\n' + str(pt.REPORTS / 'regression.json')
         if action == 'sequence':
             return send('sequence', steps=pt.sequence(params.get('steps')))
@@ -250,7 +251,9 @@ if __name__ == '__main__':
             cmd.add_argument('--frames', type=int, default=60)
             cmd.add_argument('--interval', type=int, default=5)
         if name == 'verify':
-            cmd.add_argument('--level', choices=('quick', 'full', 'release'), default='quick')
+            from verify import LEVELS, SCOPES
+            cmd.add_argument('--level', metavar='|'.join(LEVELS), default='quick')
+            cmd.add_argument('--scope', metavar='|'.join(SCOPES), default='auto')
         if name == 'bot':
             cmd.add_argument('--strategy', choices=pt.STRATEGIES + ('all',), default='perfect')
             cmd.add_argument('--runs', type=int, default=20)

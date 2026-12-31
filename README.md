@@ -19,7 +19,7 @@ Godot 4.8 标准版 2D 母工程，主场景刻意留空。命令在仓库根目
 
 - 项目标识用字母开头，允许英文、数字和分隔用短横线。`--root` 改父目录；`--package` 改 Android 包名。不同游戏请用不同标识和包名，避免覆盖存档或已安装应用。
 - 脚本只读取本地 `lab/v…` 标签的提交，不复制当前工作区、缓存或凭据。默认标签固定为 `lab/v1.0.1`。如需旧母版可传 `--tag v1.0.0`。其他版本先用 `git tag -l 'lab/v*'` 确认；缺少标签时可执行 `git fetch origin --tags`。不要在游戏仓库重新运行母版生成器。
-- 自动配置项目显示名、独立 `user://`（`GameDemos/项目标识`）、Android 包名及 APK 文件名，初始化四份设计文档，保留标签中的工具、测试和 MCP 配置。通过 `./tools/check.sh` 后，只在新仓库创建初始化提交。目标重名会拒绝覆盖；导入或检查失败时不发布。
+- 为新仓库写入 `tools/project.json` 的 `game` 身份（旧标签仅保留声明，验收仍按标签的工具能力执行，不会自动升级），配置项目显示名、独立 `user://`（`GameDemos/项目标识`）、Android 包名及 APK 文件名，初始化四份设计文档，保留标签中的工具、测试和 MCP 配置。通过 `./tools/check.sh` 后，只在新仓库创建初始化提交。目标重名会拒绝覆盖；导入或检查失败时不发布。
 - `upstream` 指向母工程，默认禁止推送。只创建本地工程时不设置 `origin`。`--github 用户名` **同时授权新建私有仓库和首次推送 main**（含母版历史），使用本机 Git 的 GitHub HTTPS 凭据，要求个人账号有建仓权限。不会接管同名远端。发布失败会保留已检查的本地工程，请先核对 `git remote -v` 和远端状态再继续，不要重复建仓。
 - `--codex` 调用 `codex app` 打开本地项目；若提示信任，请自行确认。默认不打开、不修改全局配置。新项目继承的是指定标签中的文件，不自动追踪母版后续改动。
 
@@ -44,19 +44,27 @@ Godot 4.8 标准版 2D 母工程，主场景刻意留空。命令在仓库根目
 ./tools/godot.sh --editor    # 可选：打开 Godot 编辑器
 ```
 
-`check.sh` 执行无界面导入、脚本语法检查、`tests/smoke.gd`、主场景前 5 帧和 3 局无界面 Bot。新玩法应增加针对行为的断言和复现场景；用 `push_error` 和 `quit(1)` 表达失败。美术流程见 [生成与导入规范](assets/README.md)。
-
 ## 统一验收与项目交接
 
-在仓库根目录执行，先停止已有的 `lab.py` 游戏会话。`verify` 只编排已有检查，上一层失败就停止并记录后续跳过项。
+`check.sh` 只做导入、游戏脚本语法、图标和主场景启动，不玩样例。`check.sh --lab` 在此基础上检查工具、测试脚本并跑 3 局 Arena 短测。`lab.py regress`、`golden`、`bot`、`mutation` 仍只验证工具链。
 
-| 命令 | 范围 |
+**按任务风险验收，不按编辑次数验收。** 同一功能的一组修改集中检查一次。纯讨论、文档和注释不跑游戏。改数值或独立关卡用基础检查和对应规则/关卡；修 Bug 先复现，再复测失败项并补验原范围。UI/输入增加实际操作和截图，输入工具另测探针。影响不明确时扩大范围。核心规则用 game full，通用工具用 lab full，涉及游戏接入或跨层修改用 all full，交付用 release。一次 `verify` 已含基础检查，不要再串联 `check.sh`、`regress` 或单独打包。独立 `android.sh build`、`deploy` 仍先做基础检查。
+
+先停止已有 lab 会话。`./tools/lab.py verify --level quick|full|release` 可配 `--scope auto|game|lab|all`，MCP 对应 `scope`。项目身份由受版本控制的 `tools/project.json` 唯一声明：`{"project_type":"template"}` 是母工程，默认只验 LAB；`{"project_type":"game"}` 是游戏，默认只验本作，release 强制 all。身份缺失、非法、母工程误带适配器都会拒绝验收。游戏未接入或丢失 `tools/game_verify.py` 时，可单独用 `./tools/check.sh` 检查基础或显式跑非交付 LAB；默认验收和交付绝不降级。移植新版工具时请同时带上身份声明。失败中止，后续阶段跳过；验收不授权部署、打标签或发布。
+
+| 场景 | 范围 |
 | --- | --- |
-| `./tools/lab.py verify --level quick` | 无界面检查，同 `./tools/check.sh` |
-| `./tools/lab.py verify --level full` | 加固定行为基准、图形回归、回放、四种 Bot，需可用桌面 |
-| `./tools/lab.py verify --level release` | 再加隔离故障注入、Android Debug 构建、验签和排除检查。不会发布、部署或打 Git 标签 |
+| `verify --scope game --level quick` | 公共基础检查 + 游戏无画面验收，不运行 Arena |
+| `verify --scope game --level full` | 基础 + 本作规则、流程和代表性画面（需桌面） |
+| `verify --scope lab --level full` | 基础 + LAB 短测、固定基准、图形、回放和四策略各 100 局，不运行本作适配器 |
+| `verify --scope all --level full` | 共用一次基础检查，依次验证游戏和 LAB 两套 |
+| `verify --level release` | 游戏工程必跑本作交付套件，另验完整 LAB、隔离故障、Android Debug 构建、验签和资源排除 |
 
-入口报告为 `builds/reports/verification.md` 和同名 JSON。按本次时间、版本、执行项和跳过项判断，不把 `builds/` 的旧文件当作本轮结果。详细基准见 [验收用例与变异测试](tests/golden/README.md)。快速定位时用 `./tools/lab.py golden --case wrong_lane_miss`、`./tools/lab.py mutation`；脚本错误不能替代命中故障断言。
+最近一次报告 `builds/reports/verification.{md,json}`，每个范围另存 `verification_game`、`verification_lab` 或 `verification_all`。历史运行看 `verify-*/summary.json`、`game.json` 和同次证据；以本次范围和检查状态为准。入口拒绝时最新报告会标明请求范围、实际未执行和原因，不覆盖各范围的历史报告。旧文件不等于新结论。LAB 固定规则见 [基准说明](tests/golden/README.md)。
+
+### 游戏适配器接入
+
+仅在独立游戏中新增 `tools/game_verify.py`，暴露 `verify_game(level: str, directory: Path) -> dict`。调度器已经持有仓库会话锁，直接复用 `lab.start`、`lab.send`、`playtest`，不要再调用 `lab.run`、开启同仓库 CLI 子会话或自行重复执行基础检查。`quick` 不开窗口；`full` 覆盖业务规则和代表关；`release` 包含完整流程及游戏故障注入。只使用本轮目录放证据，异常直接抛出，成功返回 JSON 可序列化的 `{'passed': True, 'detail': '实际覆盖范围'}`；不要向 MCP stdout 打日志。`LAB_FAST_RECORD=1` 仅供固定步长自动注入时取消录制的实时等待，普通人工录制保持原节奏。
 
 启动正式项目时由 AI 根据已确认需求维护 [游戏设计](docs/GAME_DESIGN.md)、[验收标准](docs/ACCEPTANCE.md)、[当前进度](docs/PROGRESS.md) 和 [美术方向](docs/ART_DIRECTION.md)。模板不预设测试场景就是产品。
 
@@ -130,7 +138,7 @@ Godot 4.8 标准版 2D 母工程，主场景刻意留空。命令在仓库根目
 ### 接入新玩法
 
 1. 场景根节点可实现只读 `func lab_state() -> Dictionary`，返回可 JSON 序列化的真实玩法状态。示例见 [三路防守](tests/arena.gd)。`state` 把它放在 `game` 下；未接入时为空字典，仍能查询场景、帧、逻辑视口、像素尺寸、倍率、种子等。不要返回节点引用、密钥或系统时钟；坐标转为数值数组，浮点数按业务精度取整。独立 `RandomNumberGenerator` 需由游戏显式设种。
-2. [示例 Bot](tests/bot.gd) 读取状态选择按键，通过 [输入工具](tools/inputs.gd) 发给游戏，不修改分数或直接调用胜利逻辑。新游戏应另写对应策略，并在 [回归脚本](tools/regression.py) 加入该游戏的验收场景与断言。保持游戏不引用工具或测试脚本。
+2. [示例 Bot](tests/bot.gd) 读取状态选择按键，通过 [输入工具](tools/inputs.gd) 发给游戏，不修改分数或直接调用胜利逻辑。游戏专属策略和断言通过 `tools/game_verify.py` 接入，不往 LAB 回归里添加玩法。保持游戏不引用工具或测试脚本。
 3. `./tools/lab.py bot --strategy all --runs 100 --seed 42` 按策略各跑 100 局。游戏种子逐局递增，策略使用独立随机流。`perfect` 要求全胜；`random` 随机操作并等待；`human` 模拟反应延迟及误操作；`stress` 高频输入、暂停恢复和反复重开。后三者正常失败不报错。所有策略都检查规则不变量、卡死与释放后的节点增量。模拟策略未以真实玩家校准，不用其胜率推断乐趣。
 4. `builds/reports/bot_<策略>.json` 包含逐局结果，`bot_summary.json` 汇总本次运行，`bot.json` 兼容完美策略。`elapsed` 为局内模拟秒数，`wall_us` 为无界面耗时（微秒），P50/P95 按最近秩计算。异常优先用报告的 `reproduce` 命令重试，或 `./tools/lab.py bot --strategy random --runs 1 --seed 87` 复测指定局。
 
@@ -153,7 +161,7 @@ Godot 4.8 标准版 2D 母工程，主场景刻意留空。命令在仓库根目
 {"action":"stop"}
 ```
 
-上述新动作也通过同一 MCP 工具调用。例如 `{"action":"start","arena":true,"seed":42,"record":true}`、`{"action":"sequence","steps":[{"action":"key","key":"Enter"},{"action":"state"}]}`，停止后调用 `{"action":"replay","record":"录制ID"}`。`bot` 接受 `strategy`、`runs`、`seed`，`golden` 接受 `case`，`verify` 接受 `level`，`capture` 接受 `frames`、`interval` 并返回拼图，`mutation`、`regress` 无参数。修改工具后应在新会话中重新加载 MCP。
+上述新动作也通过同一 MCP 工具调用。例如 `{"action":"start","arena":true,"seed":42,"record":true}`、`{"action":"sequence","steps":[{"action":"key","key":"Enter"},{"action":"state"}]}`，停止后调用 `{"action":"replay","record":"录制ID"}`。`bot` 接受 `strategy`、`runs`、`seed`，`golden` 接受 `case`，`verify` 接受 `level`，`capture` 接受 `frames`、`interval` 并返回拼图，`mutation`、`regress` 无参数。MCP `verify` 在取得项目锁前启动全新 CLI 子进程，避免沿用旧适配器及依赖。修改 MCP 服务本身或配置后需重启会话。
 
 `screenshot` 和 `test` 返回 PNG 及文件路径。场景和脚本仍由 Codex 直接编辑文本，MCP 管理的是运行中的游戏，不是编辑器菜单。工具不可用时直接执行等价 CLI。可直接说：“运行主场景，操作按钮，检查截图和日志；发现错误就修复并复测。”
 

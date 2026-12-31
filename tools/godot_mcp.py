@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 import lab
 
@@ -21,7 +22,7 @@ TOOL = {
                     'start with seed and record=true; stop then replay with record=<id>. '
                     'bot accepts runs, strategy and seed. capture takes frames and interval. '
                     'golden takes an optional case. mutation checks isolated faults. '
-                    'verify accepts level quick/full/release. stop only affects this session.'),
+                    'verify accepts level quick/full/release and scope auto/game/lab/all. stop only affects this session.'),
     'inputSchema': {
         'type': 'object', 'required': ['action'], 'additionalProperties': False,
         'properties': {
@@ -36,6 +37,7 @@ TOOL = {
             'record': {'type': ['boolean', 'string']}, 'runs': {'type': 'integer', 'minimum': 1, 'maximum': 1000},
             'interval': {'type': 'integer', 'minimum': 1, 'maximum': 600},
             'case': {'type': 'string'}, 'strategy': {'type': 'string', 'enum': lab.pt.STRATEGIES + ('all',)},
+            'scope': {'type': 'string', 'enum': ['auto', 'game', 'lab', 'all']},
             'level': {'type': 'string', 'enum': ['quick', 'full', 'release']},
             'steps': {'type': 'array', 'minItems': 1, 'maxItems': 128,
                       'items': {'type': 'object', 'required': ['action'],
@@ -45,6 +47,18 @@ TOOL = {
 }
 
 
+def verify_fresh(level: str = 'quick', scope: str = 'auto') -> str:
+    # 子进程独占项目锁；隔离 pyc，避免同秒等长修改仍加载上次的适配器或依赖。
+    with tempfile.TemporaryDirectory(prefix='lab-verify-') as cache:
+        proc = subprocess.run([sys.executable, '-B', '-X', 'pycache_prefix=' + cache,
+                               str(lab.ROOT / 'tools/lab.py'), 'verify', f'--level={level}', f'--scope={scope}'],
+                              cwd=lab.ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, timeout=390)
+    if proc.returncode:
+        raise RuntimeError(proc.stdout.strip() or f'验收进程退出 {proc.returncode}')
+    return proc.stdout.strip()
+
+
 def call(params: dict) -> dict:
     args = params.get('arguments', {})
     if params.get('name') != TOOL['name'] or not isinstance(args, dict):
@@ -52,7 +66,10 @@ def call(params: dict) -> dict:
     if 'action' not in args or args.keys() - TOOL['inputSchema']['properties'].keys():
         raise ValueError('Invalid arguments')
     try:
-        result = lab.run(**args)
+        if args['action'] == 'verify':
+            result = verify_fresh(args.get('level', 'quick'), args.get('scope', 'auto'))
+        else:
+            result = lab.run(**args)
         content = [{'type': 'text', 'text': result}]
         if args['action'] in ('screenshot', 'test', 'capture'):
             image = lab.SHOT

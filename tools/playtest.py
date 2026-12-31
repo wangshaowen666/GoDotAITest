@@ -19,6 +19,25 @@ POINTERS = ('click', 'touch', 'drag', 'swipe')
 STEPS = KEYS + POINTERS + ('wait_frames', 'wait_until', 'state', 'time_scale', 'seed', 'screenshot', 'capture')
 
 
+def require(ok: bool, message: str) -> None:
+    if not ok:
+        raise RuntimeError(message)
+
+
+def check_capture(record: str, samples: list) -> None:
+    # 相邻采样的间隔无法暴露整组偏移，须按绝对帧号比对两个独立产物。
+    events = REPLAYS / record / 'events.jsonl'
+    with events.open() as stream:
+        checkpoints = {row['frame']: row['state'] for row in map(json.loads, stream) if 'state' in row}
+    for sample in samples:
+        snapshot = sample['state']
+        frame = snapshot['frame']
+        expected = {key: snapshot[key] for key in ('scene', 'game')}
+        require(frame in checkpoints, f'采集帧 {frame} 缺少同帧录制检查点')
+        require(checkpoints[frame] == expected,
+                f'帧 {frame} 的录制与采集状态不同：{checkpoints[frame]} / {expected}')
+
+
 def integer(value: int, name: str, low: int, high: int) -> int:
     if type(value) is not int or not low <= value <= high:
         raise ValueError(f'{name} 须为 {low}..{high} 的整数')

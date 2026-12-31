@@ -8,6 +8,7 @@ var _path: String
 var _file: FileAccess
 var _next: Dictionary
 var _playing := false
+var _realtime := true
 var _started := 0
 var _checks := 0
 var _sample_frame := -1
@@ -16,6 +17,7 @@ var _sample_frame := -1
 func setup(path: String, playback: bool, config: Dictionary) -> void:
 	_path = path
 	_playing = playback
+	_realtime = OS.get_environment("LAB_FAST_RECORD") != "1"
 	_started = Time.get_ticks_msec()
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_file = FileAccess.open(path + "/events.jsonl", FileAccess.READ if playback else FileAccess.WRITE)
@@ -117,7 +119,7 @@ func _after_draw() -> void:
 	# 固定步长回放可全速运行，但真人录制不能随 GPU 帧率加速。
 	if not _playing:
 		var ahead := int(frame * 1000.0 / 60.0) - (Time.get_ticks_msec() - _started)
-		if ahead > 0:
+		if _realtime and ahead > 0:
 			OS.delay_msec(ahead)
 		if frame != _sample_frame and frame % 60 != 0 and not capture and not finish:
 			frame += 1
